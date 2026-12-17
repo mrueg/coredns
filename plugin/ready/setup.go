@@ -10,6 +10,10 @@ import (
 
 func init() { plugin.Register("ready", setup) }
 
+// resetOnRestartFailedKey marks, in a Caddy instance's storage, that its
+// OnRestartFailed callbacks reset plugins.
+type resetOnRestartFailedKey struct{}
+
 func setup(c *caddy.Controller) error {
 	plugins.Reset()
 	addr, monType, err := parse(c)
@@ -28,6 +32,14 @@ func setup(c *caddy.Controller) error {
 	uniqAddr.Set(addr, rd.onStartup)
 	c.OnStartup(func() error { uniqAddr.Set(addr, rd.onStartup); return nil })
 	c.OnRestartFailed(func() error { uniqAddr.Set(addr, rd.onStartup); return nil })
+
+	// A failed restart may have added plugins of the new instance, which is
+	// discarded. Drop them once, before the server blocks of this instance add
+	// theirs again.
+	if c.Get(resetOnRestartFailedKey{}) == nil {
+		c.Set(resetOnRestartFailedKey{}, true)
+		c.OnRestartFailed(func() error { plugins.Reset(); return nil })
+	}
 
 	c.OnStartup(func() error { return uniqAddr.ForEach() })
 	c.OnRestartFailed(func() error { return uniqAddr.ForEach() })

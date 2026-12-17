@@ -76,6 +76,10 @@ func TestReady_Continuously(t *testing.T) {
 	e := &erratic.Erratic{}
 	plugins.Append(e, "erratic")
 	plugins.keepReadiness = true
+	defer func() {
+		plugins.Reset()
+		plugins.keepReadiness = false
+	}()
 
 	if err := rd.onStartup(); err != nil {
 		t.Fatalf("Unable to startup the readiness server: %v", err)

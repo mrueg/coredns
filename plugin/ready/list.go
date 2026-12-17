@@ -1,6 +1,7 @@
 package ready
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -9,12 +10,13 @@ import (
 // list is a structure that holds the plugins that signals readiness for this server block.
 type list struct {
 	sync.RWMutex
-	rs map[string]Readiness
+	// rs holds the readinesses by plugin name. A plugin has one for each server block it is used in.
+	rs map[string][]Readiness
 
 	// keepReadiness indicates whether the readiness status of plugins should be retained
-	// after they have been confirmed as ready. When set to false, the plugin readiness
-	// status will be reset to nil to conserve resources, assuming ready plugins don't
-	// need continuous monitoring.
+	// after they have been confirmed as ready. When set to false, a readiness is dropped
+	// once it is ready to conserve resources, assuming ready plugins don't need continuous
+	// monitoring.
 	keepReadiness bool
 }
 
@@ -25,15 +27,15 @@ func (l *list) Reset() {
 	l.rs = nil
 }
 
-// Append adds a new readiness to l.
+// Append adds a new readiness to l. It keeps the ones already added under the same name.
 func (l *list) Append(r Readiness, name string) {
 	l.Lock()
 	defer l.Unlock()
 
 	if l.rs == nil {
-		l.rs = make(map[string]Readiness)
+		l.rs = make(map[string][]Readiness)
 	}
-	l.rs[name] = r
+	l.rs[name] = append(l.rs[name], r)
 }
 
 // Ready return true when all plugins ready, if the returned value is false the string
@@ -43,18 +45,18 @@ func (l *list) Ready() (bool, string) {
 	defer l.Unlock()
 	ok := true
 	s := []string{}
-	for name, r := range l.rs {
-		if r == nil {
-			continue
+	for name, rs := range l.rs {
+		var notReady bool
+		if l.keepReadiness {
+			notReady = slices.ContainsFunc(rs, func(r Readiness) bool { return !r.Ready() })
+		} else {
+			l.rs[name] = slices.DeleteFunc(rs, Readiness.Ready)
+			notReady = len(l.rs[name]) > 0
 		}
-		if r.Ready() {
-			if !l.keepReadiness {
-				l.rs[name] = nil
-			}
-			continue
+		if notReady {
+			ok = false
+			s = append(s, name)
 		}
-		ok = false
-		s = append(s, name)
 	}
 	if ok {
 		return true, ""
